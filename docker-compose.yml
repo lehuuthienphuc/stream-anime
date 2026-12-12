@@ -1,0 +1,60 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: anime_mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: root_secret_password
+      MYSQL_DATABASE: anime_db
+      MYSQL_USER: anime_user
+      MYSQL_PASSWORD: anime_password_123
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - anime_net
+
+  backend:
+    build: ./backend
+    container_name: anime_backend
+    restart: always
+    environment:
+      GIN_MODE: release
+      JWT_SECRET: ${JWT_SECRET}
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: anime_user
+      DB_PASSWORD: anime_password_123
+      DB_NAME: anime_db
+    depends_on:
+      - mysql
+    networks:
+      - anime_net
+
+  frontend:
+    build: ./frontend
+    container_name: anime_frontend
+    restart: always
+    networks:
+      - anime_net
+
+  nginx:
+    image: nginx:alpine
+    container_name: anime_nginx
+    restart: always
+    ports:
+      - "8081:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - anime_net
+
+volumes:
+  mysql_data:
+
+networks:
+  anime_net:
+    driver: bridge
