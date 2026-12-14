@@ -1,6 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import VideoPlayer from './components/VideoPlayer';
 
+const ITEMS_PER_PAGE = 20;
+
+// Tạo dãy số trang rút gọn khi tổng số trang lớn
+const getPageNumbers = (current, total) => {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  if (current <= 3) {
+    return [1, 2, 3, 4, 'ellipsis-right', total];
+  }
+  if (current >= total - 2) {
+    return [1, 'ellipsis-left', total - 3, total - 2, total - 1, total];
+  }
+  return [1, 'ellipsis-left', current - 1, current, current + 1, 'ellipsis-right', total];
+};
+
 export default function App() {
   const [animes, setAnimes] = useState([]);
   const [genres, setGenres] = useState([]);
@@ -8,6 +24,11 @@ export default function App() {
   const [selectedAnime, setSelectedAnime] = useState(null);
   const [currentEpisode, setCurrentEpisode] = useState(null);
   const [search, setSearch] = useState('');
+
+  // Phân trang & Nút cuộn lên đầu trang
+  const [currentPage, setCurrentPage] = useState(1);
+  const [jumpPage, setJumpPage] = useState('');
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
   // Auth & Navigation
   const [user, setUser] = useState(() => {
@@ -58,11 +79,48 @@ export default function App() {
     }
   }, [view, user]);
 
+  // Theo dõi vị trí cuộn để hiện/ẩn nút lên đầu trang
+  useEffect(() => {
+    const handleScroll = () => {
+      setShowScrollTop(window.scrollY > 350);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  const scrollToTop = () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Tính toán phân trang cho Landing Page
+  const totalPages = Math.max(1, Math.ceil(animes.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * ITEMS_PER_PAGE;
+  const paginatedAnimes = animes.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+
+  const goToPage = (page) => {
+    const nextPage = Math.max(1, Math.min(totalPages, page));
+    setCurrentPage(nextPage);
+    scrollToTop();
+  };
+
+  const handleJumpSubmit = (e) => {
+    e.preventDefault();
+    const parsed = parseInt(jumpPage, 10);
+    if (!Number.isNaN(parsed)) {
+      goToPage(parsed);
+    }
+    setJumpPage('');
+  };
+
   const handleGenreClick = (slug) => {
     const nextSlug = selectedGenre === slug ? '' : slug;
     setSelectedGenre(nextSlug);
     setSelectedAnime(null);
+    setCurrentPage(1);
     fetchAnimes(search, nextSlug);
+    scrollToTop();
   };
 
   const handleAuthSubmit = async (e) => {
@@ -97,7 +155,7 @@ export default function App() {
     const data = await res.json();
     setSelectedAnime(data);
     setCurrentEpisode(data.episodes?.length > 0 ? data.episodes[0] : null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToTop();
   };
 
   const handleSyncData = async () => {
@@ -165,7 +223,6 @@ export default function App() {
     }
   };
 
-  // Lấy bộ phim đầu tiên làm Hero Banner nổi bật
   const featuredAnime = animes.length > 0 ? animes[0] : null;
 
   return (
@@ -175,7 +232,15 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
             <button
-              onClick={() => { setView('home'); setSelectedAnime(null); setSelectedGenre(''); setSearch(''); fetchAnimes('', ''); }}
+              onClick={() => {
+                setView('home');
+                setSelectedAnime(null);
+                setSelectedGenre('');
+                setSearch('');
+                setCurrentPage(1);
+                fetchAnimes('', '');
+                scrollToTop();
+              }}
               className="flex items-center gap-2 group"
             >
               <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/30 font-black text-slate-950 text-sm">
@@ -198,6 +263,7 @@ export default function App() {
                   onChange={(e) => {
                     setSearch(e.target.value);
                     setSelectedAnime(null);
+                    setCurrentPage(1);
                     fetchAnimes(e.target.value, selectedGenre);
                   }}
                   className="bg-slate-900/90 border border-white/10 rounded-full pl-9 pr-4 py-1.5 text-sm w-64 focus:w-80 transition-all focus:outline-none focus:border-indigo-500 placeholder:text-slate-500"
@@ -439,8 +505,8 @@ export default function App() {
         ) : (
           /* ================= TRANG CHỦ ================= */
           <div className="space-y-8">
-            {/* Hero Banner nổi bật (ẩn khi đang tìm kiếm/lọc) */}
-            {featuredAnime && !search && !selectedGenre && (
+            {/* Hero Banner nổi bật (chỉ hiện ở trang 1 khi không tìm kiếm/lọc) */}
+            {featuredAnime && !search && !selectedGenre && safePage === 1 && (
               <div className="relative rounded-3xl overflow-hidden border border-white/10 min-h-[340px] sm:min-h-[400px] flex items-end bg-slate-900">
                 <img
                   src={featuredAnime.thumbnail_url}
@@ -506,60 +572,133 @@ export default function App() {
 
             {/* Lưới Danh Sách Phim */}
             <div>
-              <h3 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-                <span className="w-1.5 h-5 rounded-full bg-indigo-500" />
-                {selectedGenre
-                  ? `Thể loại: ${genres.find((g) => g.slug === selectedGenre)?.name || selectedGenre}`
-                  : search
-                  ? `Kết quả tìm kiếm: "${search}"`
-                  : 'Mới cập nhật'}
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                  <span className="w-1.5 h-5 rounded-full bg-indigo-500" />
+                  {selectedGenre
+                    ? `Thể loại: ${genres.find((g) => g.slug === selectedGenre)?.name || selectedGenre}`
+                    : search
+                    ? `Kết quả tìm kiếm: "${search}"`
+                    : 'Mới cập nhật'}
+                </h3>
+                {animes.length > 0 && (
+                  <span className="text-xs text-slate-400">
+                    Hiển thị {startIndex + 1}–{Math.min(startIndex + ITEMS_PER_PAGE, animes.length)} / {animes.length} bộ phim (Trang {safePage}/{totalPages})
+                  </span>
+                )}
+              </div>
 
               {animes.length === 0 ? (
                 <div className="text-center py-16 text-slate-500 bg-slate-900/40 rounded-2xl border border-white/5">
                   Không tìm thấy bộ phim nào phù hợp.
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
-                  {animes.map((anime) => (
-                    <div
-                      key={anime.id}
-                      onClick={() => selectAnime(anime.id)}
-                      className="group cursor-pointer flex flex-col"
-                    >
-                      <div className="relative aspect-[2/3] rounded-2xl overflow-hidden bg-slate-900 border border-white/10 group-hover:border-indigo-500/70 transition-all duration-300 shadow-lg">
-                        <img
-                          src={anime.thumbnail_url}
-                          alt={anime.title}
-                          loading="lazy"
-                          className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                        />
-                        {/* Badge số tập */}
-                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md text-[11px] font-bold text-white border border-white/10">
-                          {anime.episodes?.length || 0} Tập
-                        </span>
-                        {/* Lớp phủ Play khi hover */}
-                        <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition duration-300 flex items-center justify-center">
-                          <div className="w-12 h-12 rounded-full bg-indigo-600 flex items-center justify-center text-white text-lg shadow-xl shadow-indigo-600/40 scale-75 group-hover:scale-100 transition duration-300">
-                            ▶
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+                    {paginatedAnimes.map((anime) => (
+                      <div
+                        key={anime.id}
+                        onClick={() => selectAnime(anime.id)}
+                        className="group cursor-pointer flex flex-col"
+                      >
+                        <div className="relative aspect-[2/3] rounded-2xl overflow-hidden bg-slate-900 border border-white/10 group-hover:border-indigo-500/70 transition-all duration-300 shadow-lg">
+                          <img
+                            src={anime.thumbnail_url}
+                            alt={anime.title}
+                            loading="lazy"
+                            className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                          />
+                          <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-md text-[11px] font-bold text-white border border-white/10">
+                            {anime.episodes?.length || 0} Tập
+                          </span>
+                          <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition duration-300 flex items-center justify-center">
+                            <div className="w-12 h-12 rounded-full bg-indigo-600 flex items-center justify-center text-white text-lg shadow-xl shadow-indigo-600/40 scale-75 group-hover:scale-100 transition duration-300">
+                              ▶
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="pt-3 px-0.5">
+                          <h4 className="font-semibold text-sm text-slate-100 line-clamp-1 group-hover:text-indigo-400 transition">
+                            {anime.title}
+                          </h4>
+                          <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
+                            <span>{anime.release_year}</span>
+                            <span className={anime.status === 'Completed' ? 'text-emerald-400' : 'text-amber-400'}>
+                              {anime.status}
+                            </span>
                           </div>
                         </div>
                       </div>
+                    ))}
+                  </div>
 
-                      <div className="pt-3 px-0.5">
-                        <h4 className="font-semibold text-sm text-slate-100 line-clamp-1 group-hover:text-indigo-400 transition">
-                          {anime.title}
-                        </h4>
-                        <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
-                          <span>{anime.release_year}</span>
-                          <span className={anime.status === 'Completed' ? 'text-emerald-400' : 'text-amber-400'}>
-                            {anime.status}
-                          </span>
-                        </div>
-                      </div>
+                  {/* Thanh phân trang */}
+                  {totalPages > 1 && (
+                    <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
+                      <nav aria-label="Phân trang" className="flex flex-wrap items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => goToPage(safePage - 1)}
+                          disabled={safePage === 1}
+                          className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/90 border border-white/10 text-slate-200 hover:border-indigo-500/60 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-white/10 transition"
+                        >
+                          ← Trước
+                        </button>
+
+                        {getPageNumbers(safePage, totalPages).map((item) =>
+                          typeof item === 'string' ? (
+                            <span key={item} className="px-2 py-2 text-xs text-slate-500 select-none">
+                              …
+                            </span>
+                          ) : (
+                            <button
+                              key={item}
+                              type="button"
+                              onClick={() => goToPage(item)}
+                              aria-current={safePage === item ? 'page' : undefined}
+                              className={`min-w-[36px] px-3 py-2 rounded-xl text-xs font-semibold transition border ${
+                                safePage === item
+                                  ? 'bg-indigo-600 text-white border-indigo-400 shadow-lg shadow-indigo-500/30'
+                                  : 'bg-slate-900/90 text-slate-300 border-white/10 hover:border-indigo-500/60 hover:text-white'
+                              }`}
+                            >
+                              {item}
+                            </button>
+                          )
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => goToPage(safePage + 1)}
+                          disabled={safePage === totalPages}
+                          className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/90 border border-white/10 text-slate-200 hover:border-indigo-500/60 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-white/10 transition"
+                        >
+                          Sau →
+                        </button>
+                      </nav>
+
+                      <form onSubmit={handleJumpSubmit} className="flex items-center gap-2 text-xs text-slate-400">
+                        <span>Đi tới trang:</span>
+                        <input
+                          type="number"
+                          min="1"
+                          max={totalPages}
+                          value={jumpPage}
+                          onChange={(e) => setJumpPage(e.target.value)}
+                          placeholder={`${safePage}`}
+                          className="w-16 bg-slate-900 border border-white/10 rounded-xl px-2.5 py-2 text-center text-slate-100 focus:outline-none focus:border-indigo-500"
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-2 rounded-xl bg-white/10 hover:bg-indigo-600 text-slate-100 font-semibold transition"
+                        >
+                          Đi
+                        </button>
+                      </form>
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -570,6 +709,23 @@ export default function App() {
       <footer className="border-t border-white/5 mt-16 py-6 text-center text-xs text-slate-500">
         ANIME STREAM • Xây dựng với React, Golang & MySQL
       </footer>
+
+      {/* ================= NÚT LÊN ĐẦU TRANG ================= */}
+      <button
+        type="button"
+        onClick={scrollToTop}
+        aria-label="Lên đầu trang"
+        title="Lên đầu trang"
+        className={`fixed bottom-6 right-6 z-40 w-11 h-11 rounded-full bg-gradient-to-br from-indigo-600 to-cyan-500 text-white shadow-xl shadow-indigo-500/30 border border-white/20 flex items-center justify-center hover:scale-110 active:scale-95 transition-all duration-300 ${
+          showScrollTop
+            ? 'opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 translate-y-4 pointer-events-none'
+        }`}
+      >
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
+        </svg>
+      </button>
 
       {/* ================= MODAL AUTH ================= */}
       {authModal && (
